@@ -28,7 +28,7 @@ func run() {
         let windows = attr(axApp, kAXWindowsAttribute) as? [AXUIElement] ?? []
         for window in windows {
             guard (attr(window, kAXMinimizedAttribute) as? Bool) != true, let wr = rect(window) else { continue }
-            // Match the OS-owned window by PID and geometry, never by meeting title.
+            // Match the OS-owned window by PID, layer and geometry.
             let owned = cgWindows.filter { row in
                 guard row[kCGWindowOwnerPID as String] as? Int == Int(app.processIdentifier),
                       row[kCGWindowLayer as String] as? Int == 0,
@@ -36,7 +36,15 @@ func run() {
                       let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"] else { return false }
                 return abs(x-wr.minX) < 3 && abs(y-wr.minY) < 3 && abs(w-wr.width) < 3 && abs(h-wr.height) < 3
             }
-            guard owned.count == 1, let id = owned[0][kCGWindowNumber as String] as? Int else { continue }
+            // Maximized Teams windows can have identical bounds. Match the
+            // exact local window title within those candidates; never emit it.
+            let candidates: [[String: Any]]
+            if owned.count > 1, let title = attr(window, kAXTitleAttribute) as? String, !title.isEmpty {
+                candidates = owned.filter { $0[kCGWindowName as String] as? String == title }
+            } else {
+                candidates = owned
+            }
+            guard candidates.count == 1, let id = candidates[0][kCGWindowNumber as String] as? Int else { continue }
             var stack = [window], scanned = 0, regions: [CGRect] = []
             while let node = stack.popLast(), scanned < 1800 {
                 scanned += 1

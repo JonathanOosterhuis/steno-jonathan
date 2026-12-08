@@ -87,8 +87,13 @@ test('@teams live desktop sharing is detected without selecting a window', async
   expect(bytes.length).toBeGreaterThan(5000);
   writeFileSync(testInfo.outputPath('teams-shared-content.jpg'), bytes);
   await testInfo.attach('teams-shared-content', { body: bytes, contentType: 'image/jpeg' });
-  await page.evaluate(() => window.stenoai.recording.closeSystemAudioFile());
-  expect(existsSync(folder)).toBe(false);
+  // A nonempty recording keeps its snapshots after capture closes.
+  const appended = await page.evaluate(() => window.stenoai.recording.appendSystemAudioChunk(new Uint8Array([1, 2, 3])));
+  expect(appended.success).toBe(true);
+  const closed = await page.evaluate(() => window.stenoai.recording.closeSystemAudioFile());
+  expect(closed.success).toBe(true);
+  const manifest = JSON.parse(readFileSync(path.join(folder, 'manifest.json'), 'utf8'));
+  expect(readFileSync(path.join(folder, manifest.frames[0].file))).toEqual(bytes);
   await expect.poll(async () => page.evaluate(() => window.stenoai.screenSnapshots.status())).toMatchObject({ automatic: true, active: false, detection: 'idle' });
 });
 
