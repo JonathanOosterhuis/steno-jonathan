@@ -6,6 +6,7 @@ import { meetingsKeys } from './meetingKeys';
 import { speakersKeys } from './useSpeakerSuggestions';
 import { calendarKeys } from './useCalendarEvents';
 import { orgKeys } from './useOrg';
+import { useLiveTranscriptOpen } from './liveTranscriptOpenStore';
 import { useLiveDraftStore } from './liveDraftStore';
 import { navigate, routeFromHash } from '@/lib/router';
 import { composeShareBody, pickTranscriptForShare } from '@/routes/MeetingDetail';
@@ -173,12 +174,10 @@ export function useRecording() {
         pendingDiscardId: priorQueue?.pendingDiscardId,
         recordingSummaryFile: appendTo ?? null,
       });
-      // No navigation: recording coexists with the app. PrimaryDock keys off
-      // the optimistic status flip above and docks the transcription pill on
-      // whatever route the user is on; /recording stays reachable as an
-      // optional live-note editor but is never forced.
       try {
         const data = unwrap(await ipc().recording.start(name, trigger, appendTo));
+        useLiveTranscriptOpen.getState().setOpen(trigger === 'hotkey');
+        if (trigger === 'hotkey') navigate('/recording');
         qc.invalidateQueries({ queryKey: queueKey });
         return data;
       } catch (err) {

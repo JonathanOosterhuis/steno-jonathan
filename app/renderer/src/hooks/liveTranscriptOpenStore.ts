@@ -9,10 +9,7 @@ import { create } from 'zustand';
  * context — LiveDock's expand toggle and the panel's minimize chevron both
  * call the same ``toggle()``.
  *
- * Defaults to closed: the user clicks the pill's expand toggle to reveal the
- * panel. Granola behaves the same way — the panel is opt-in rather than
- * always-on so the page stays calm on session start. App.tsx resets it to
- * closed on every new recording session.
+ * A shortcut start expands the panel. Other starts use the compact dock.
  */
 interface LiveTranscriptOpenStore {
   open: boolean;

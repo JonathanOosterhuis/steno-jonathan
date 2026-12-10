@@ -37,6 +37,19 @@ async function bubbles(page: import('@playwright/test').Page) {
     .then((rows) => rows.map((r) => r.replace(/^\d+:\d+/, '').trim()));
 }
 
+test('the record shortcut opens the active transcript for accessibility readers', async ({ launchApp }) => {
+  const { app, page } = await launchApp({ mockIpc: true, fakeAudio: true, env: PILL_ENV });
+  await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('toggle-recording-hotkey');
+  });
+  const panel = page.getByTestId('live-transcript-panel');
+  await expect(panel).toBeVisible();
+  await expect(page).toHaveURL(/#\/recording$/);
+  await emitLiveSegments(app, 'Note', [seg('Testing the shortcut transcript', 6, true)]);
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Testing the shortcut transcript' })).toContainText('00:06');
+});
+
 test('a partial is replaced in place, then retired by its final', async ({ launchApp }) => {
   const { app, page } = await launchApp({ mockIpc: true, fakeAudio: true, env: PILL_ENV });
   await page.evaluate((name) => window.stenoai.recording.start(name), SESSION);
