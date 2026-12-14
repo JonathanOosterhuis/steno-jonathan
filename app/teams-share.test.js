@@ -12,3 +12,11 @@ test('crop converts normalized region to thumbnail pixels without extending boun
 test('other platforms never launch the native helper', async () => {
   assert.deepEqual(await createTeamsShareDetector({ platform: 'win32', helperPath: '/nonexistent' })(), { state: 'unsupported' });
 });
+test('reports denied screen access before launching the Teams helper', async () => {
+  const detect = createTeamsShareDetector({
+    platform: 'darwin',
+    helperPath: '/nonexistent',
+    screenAccess: () => 'denied',
+  });
+  assert.deepEqual(await detect(), { state: 'screen-access-required' });
+});

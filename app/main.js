@@ -5704,6 +5704,7 @@ const screenSnapshots = require('./screen-snapshots').createScreenSnapshots({
   getElapsedSeconds: getRecordingElapsedSeconds,
   detectTeamsShare: process.platform === 'darwin' ? require('./teams-share').createTeamsShareDetector({
     platform: process.platform,
+    screenAccess: () => systemPreferences.getMediaAccessStatus('screen'),
     helperPath: app.isPackaged ? path.join(process.resourcesPath, 'steno-teams-share') : path.join(__dirname, '../bin-custom/steno-teams-share'),
   }) : null,
 });

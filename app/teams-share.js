@@ -9,9 +9,10 @@ function validTarget(target) {
     r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0 &&
     r.x + r.width <= 1.001 && r.y + r.height <= 1.001;
 }
-function createTeamsShareDetector({ platform, helperPath }) {
+function createTeamsShareDetector({ platform, helperPath, screenAccess }) {
   return async () => {
     if (platform !== 'darwin') return { state: 'unsupported' };
+    if (['denied', 'restricted'].includes(screenAccess())) return { state: 'screen-access-required' };
     const { stdout } = await run(helperPath, [], { timeout: 8000, maxBuffer: 4096 });
     const result = JSON.parse(stdout);
     if (result.state === 'sharing' && validTarget(result.target)) return result;
