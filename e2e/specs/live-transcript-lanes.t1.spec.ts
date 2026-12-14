@@ -48,6 +48,14 @@ test('the record shortcut opens the active transcript for accessibility readers'
   await expect(page).toHaveURL(/#\/recording$/);
   await emitLiveSegments(app, 'Note', [seg('Testing the shortcut transcript', 6, true)]);
   await expect(panel.getByRole('listitem').filter({ hasText: 'Testing the shortcut transcript' })).toContainText('00:06');
+
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('toggle-recording-hotkey');
+  });
+  await expect(panel).toBeHidden();
+  await page.evaluate(() => window.stenoai.recording.start('Note', 'notification_click'));
+  await expect(page.getByTestId('transcription-pill')).toBeVisible();
+  await expect(panel).toBeHidden();
 });
 
 test('a partial is replaced in place, then retired by its final', async ({ launchApp }) => {

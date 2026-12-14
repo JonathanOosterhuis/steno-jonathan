@@ -35,6 +35,7 @@ import {
   useRecordingEvents,
   useRecordingProcessingEffects,
 } from '@/hooks/useRecording';
+import { useLiveTranscriptOpen } from '@/hooks/liveTranscriptOpenStore';
 import { useSystemAudioCapture } from '@/hooks/useSystemAudioCapture';
 import { useCalendarEvents, useCalendarAuthBus } from '@/hooks/useCalendarEvents';
 import { navigate, useRoute, rememberNonSettingsRoute } from '@/lib/router';
@@ -231,6 +232,11 @@ export function App() {
     route.startsWith('/dev/');
   const showAskBar = !isProcessingRoute && !isChatRoute && !isChromeRoute;
   const recordingActive = recording.status === 'recording' || recording.status === 'paused';
+
+  // The notification window can start the next recording directly over IPC.
+  React.useEffect(() => {
+    if (!recordingActive) useLiveTranscriptOpen.getState().setOpen(false);
+  }, [recordingActive]);
 
   return (
     <WhatsNewProvider
