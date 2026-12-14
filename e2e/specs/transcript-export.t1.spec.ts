@@ -88,7 +88,7 @@ test('Copy transcript copies the renderer-built bundle and confirms only on succ
   await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
 });
 
-test('Copy transcript includes a readable diarised view and the timestamped source', async ({
+test('Copy transcript includes each diarised turn once with its timestamp', async ({
   launchApp,
 }) => {
   const { page } = await launchApp({
@@ -106,11 +106,9 @@ test('Copy transcript includes a readable diarised view and the timestamped sour
   const writes = await clipboardWrites(page);
   expect(writes).toHaveLength(1);
   const bundle = writes[0];
-  expect(bundle).toContain(
-    '## Transcript\nMe: We should ship Friday. I will prepare the release.\n\nOthers: Sounds good.',
-  );
-  expect(bundle).toContain(
-    '## Timestamped transcript\n[00:00] [You] We should ship Friday.\n[00:02] [You] I will prepare the release.\n[00:06] [Others] Sounds good.',
+  expect(bundle.match(/We should ship Friday\./g)).toHaveLength(1);
+  expect(bundle.slice(bundle.indexOf('## Transcript'))).toBe(
+    '## Transcript\n[00:00] [You] We should ship Friday.\n[00:02] [You] I will prepare the release.\n[00:06] [Others] Sounds good.',
   );
 });
 

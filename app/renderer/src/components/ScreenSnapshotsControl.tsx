@@ -68,9 +68,11 @@ export function ScreenSnapshotsControl() {
               : status.data?.automatic
                 ? status.data.detection === 'access-required'
                   ? t('snapshots.access')
-                  : status.data.detection === 'ambiguous'
-                    ? t('snapshots.ambiguous')
-                    : t('snapshots.waiting')
+                  : status.data.detection === 'screen-access-required'
+                    ? t('snapshots.screenAccess')
+                    : status.data.detection === 'ambiguous'
+                      ? t('snapshots.ambiguous')
+                      : t('snapshots.waiting')
                 : t('snapshots.off')}
           </p>
         </div>

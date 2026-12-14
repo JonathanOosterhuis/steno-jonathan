@@ -14,6 +14,21 @@ BACKUP="$ROOT/.local/previous/StenoAI.app"
 [ -d "$APP" ] || { echo "No build at $APP — run custom/build.sh first" >&2; exit 1; }
 codesign --verify --deep --strict "$APP"
 
+# Reject per-build identities before touching the running app. A new hash
+# can invalidate previously granted macOS privacy permissions.
+requirement="$(codesign -dr - "$APP" 2>&1 | sed -n 's/^# //;s/^designated => //p')"
+if [[ "$requirement" == *cdhash* || ! "$requirement" =~ (anchor|certificate) ]]; then
+  echo "Build with custom/package.sh using a stable signing certificate before installing." >&2
+  exit 1
+fi
+if [ -d "$TARGET" ]; then
+  installed_requirement="$(codesign -dr - "$TARGET" 2>&1 | sed -n 's/^# //;s/^designated => //p')"
+  # Permit the one-time migration from an ad-hoc build.
+  if [[ "$installed_requirement" != *cdhash* ]]; then
+    codesign --verify -R="$installed_requirement" "$APP"
+  fi
+fi
+
 if pgrep -f "$TARGET/Contents/MacOS/StenoAI" >/dev/null; then
   if [ -e "$HOME/Library/Application Support/stenoai/.recording-active" ] \
     || pgrep -f "stenoai/stenoai (record|process-streaming|reprocess|transcribe-stream)" >/dev/null; then

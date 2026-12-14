@@ -5704,14 +5704,15 @@ const screenSnapshots = require('./screen-snapshots').createScreenSnapshots({
   getElapsedSeconds: getRecordingElapsedSeconds,
   detectTeamsShare: process.platform === 'darwin' ? require('./teams-share').createTeamsShareDetector({
     platform: process.platform,
+    screenAccess: () => systemPreferences.getMediaAccessStatus('screen'),
     helperPath: app.isPackaged ? path.join(process.resourcesPath, 'steno-teams-share') : path.join(__dirname, '../bin-custom/steno-teams-share'),
   }) : null,
 });
 const snapshotLibrary = require('./snapshot-library').createSnapshotLibrary({
   getUserDataDir, nativeImage, dialog, getWindow: () => mainWindow,
 });
-for (const operation of ['list', 'view', 'save']) {
-  ipcMain.handle(`meeting-snapshots-${operation}`, async (_event, summaryFile, file) => {
+function snapshotHandler(operation) {
+  return async (_event, summaryFile, file) => {
     try {
       const validated = await validateMeetingFilePath(summaryFile);
       if (validated.error) return { success: false, error: validated.error };
@@ -5720,8 +5721,11 @@ for (const operation of ['list', 'view', 'save']) {
       if (operation === 'view') return { success: true, image: snapshotLibrary.view(stem, file) };
       return { success: true, ...await snapshotLibrary.save(stem, file ?? null) };
     } catch (_) { return { success: false, error: 'Could not read or save snapshots. Check that the images and destination are available.' }; }
-  });
+  };
 }
+ipcMain.handle('meeting-snapshots-list', snapshotHandler('list'));
+ipcMain.handle('meeting-snapshots-view', snapshotHandler('view'));
+ipcMain.handle('meeting-snapshots-save', snapshotHandler('save'));
 ipcMain.handle('screen-snapshots-status', () => ({ success: true, ...screenSnapshots.status() }));
 ipcMain.handle('screen-snapshots-automatic', (_event, enabled) => {
   try { return { success: true, ...screenSnapshots.setAutomatic(enabled) }; }
@@ -6775,6 +6779,7 @@ ipcMain.handle('start-recording-ui', async (_, sessionName, trigger, appendTo) =
     // that (no timeout of its own) could otherwise hang this indefinitely
     // and silently drop recording_started for the recording entirely.
     const recordingTrigger = RECORDING_TRIGGERS.has(trigger) ? trigger : 'manual';
+    if (recordingTrigger === 'hotkey') exposeMainWindow();
     withTimeout(getCalendarEventForNow(), 2500)
       .then((calEvent) => {
         trackEvent('recording_started', {
