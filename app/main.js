@@ -3197,6 +3197,32 @@ ipcMain.handle('merge-meetings', async (_event, firstFile, secondFile) => {
   }
 });
 
+ipcMain.handle('import-transcript', async (_event, input) => {
+  let directory;
+  try {
+    const { bytes, extension, author, started } = input;
+    if (!['vtt', 'srt', 'txt', 'md', 'docx'].includes(extension)
+        || !(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024
+        || typeof author !== 'string' || author.length > 100 || /[[\]\r\n]/.test(author)
+        || typeof started !== 'string' || started.length > 32) {
+      return { success: false, error: 'Invalid transcript input.' };
+    }
+    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'steno-import-'));
+    const source = path.join(directory, 'source.' + extension);
+    await fs.promises.writeFile(source, Buffer.from(bytes), { mode: 0o600 });
+    await fs.promises.writeFile(path.join(directory, 'options.json'), JSON.stringify({ author, started }), { mode: 0o600 });
+    const result = JSON.parse(await runPythonScript('simple_recorder.py', ['import-transcript', source], true));
+    if (result.success) return result;
+    return { success: false, error: 'No readable transcript found. Check the file format or paste the text.' };
+  } catch {
+    return { success: false, error: 'Could not import the transcript. Check the file and available storage.' };
+  } finally {
+    if (directory) await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => {
+      console.warn('Could not remove temporary transcript import directory.');
+    });
+  }
+});
+
 ipcMain.handle('get-meeting', async (_event, summaryFile) => {
   try {
     const validated = await validateMeetingFilePath(summaryFile);

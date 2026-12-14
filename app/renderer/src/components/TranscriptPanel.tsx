@@ -33,7 +33,7 @@ export function TranscriptPanelContent({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <TranscriptLanguageInfo meeting={m} />
-      <TranscriptBody text={text} isDiarised={isDiarised} ownName={ownName} />
+      <TranscriptBody text={text} isDiarised={isDiarised} ownName={ownName} imported={m.session_info.imported_transcript} />
     </div>
   );
 }
@@ -95,13 +95,23 @@ function normalizeSpeaker(name?: string) {
   return name?.normalize('NFKC').trim().toLocaleLowerCase();
 }
 
-function TranscriptBody({ text, isDiarised, ownName }: {
+function TranscriptBody({ text, isDiarised, ownName, imported }: {
+  imported?: boolean;
   text: string;
   isDiarised: boolean;
   ownName?: string;
 }) {
   const owner = normalizeSpeaker(ownName);
-  const segments = React.useMemo(() => parseTranscript(text, isDiarised), [text, isDiarised]);
+  const segments = React.useMemo(() => {
+    if (!imported) return parseTranscript(text, isDiarised);
+    // Imported files can mix named and anonymous lines. Keep bracketed text inside a turn.
+    return text.split('\n').filter(Boolean).map((line): Segment => {
+      const stamp = line.match(/^\[(\d+(?::\d{2}){1,2}(?:\.\d+)?)\]\s*/);
+      const body = line.slice(stamp?.[0].length ?? 0);
+      const label = body.match(/^\[([^\]]+)\]\s+/);
+      return { timestamp: stamp?.[1], speaker: label?.[1] ?? 'Others', text: body.slice(label?.[0].length ?? 0) };
+    });
+  }, [text, isDiarised, imported]);
   const [query, setQuery] = React.useState('');
 
   // Precompute lowercased segment text once per segment list, not on every

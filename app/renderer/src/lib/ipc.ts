@@ -25,6 +25,7 @@ export type Result<T> = ({ success: true } & T) | {
 
 // ---------- domain types ----------
 export interface SessionInfo {
+  imported_transcript?: boolean;
   auto_title_base?: string | null;
   name: string;
   /** Original name when the renderer adds participants to the displayed title. */
@@ -1223,6 +1224,7 @@ export interface StenoaiBridge {
   };
 
   meetings: {
+    importTranscript: RequestFn<[input: { bytes: ArrayBuffer; extension: string; author: string; started: string }], Result<{ summaryFile: string }>>;
     /** Stop this note's (re)transcription; the audio is kept. */
     cancelProcessing: RequestFn<[summaryFile?: string], Result<Record<string, never>>>;
     /** This meeting's language; 'auto' means the Settings default applies. */

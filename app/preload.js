@@ -173,6 +173,7 @@ const stenoai = {
   },
 
   meetings: {
+    importTranscript: (input) => invoke('import-transcript', input),
     cancelProcessing: (summaryFile) => invoke('cancel-processing', summaryFile),
     getLanguage: (summaryFile) => invoke('get-note-language', summaryFile),
     setLanguage: (summaryFile, code) => invoke('set-note-language', summaryFile, code),
