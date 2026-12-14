@@ -49,3 +49,16 @@ class TranscriptImportTest(unittest.TestCase):
         for text in ("", "WEBVTT\n\n", "invalid"):
             with self.assertRaises(ValueError):
                 parse_transcript(text, "vtt")
+
+    def test_agenda_range_does_not_discard_surrounding_conversation(self):
+        text = "Sam: Hello\nLee: I can start at noon.\n\n12:00 --> 13:00\nLunch\n\nSam: Good."
+        body, names, _, _ = parse_transcript(text, "txt")
+        self.assertIn("[Sam] Hello", body)
+        self.assertIn("[Sam] Good.", body)
+        self.assertEqual(names, ["Sam", "Lee"])
+
+    def test_multiple_voices_share_one_cue(self):
+        text = "WEBVTT\n\n00:01.000 --> 00:04.000\n<v Sam>Hi.</v>\n<v Lee>Hi Sam.</v>"
+        body, names, _, _ = parse_transcript(text, "vtt")
+        self.assertEqual(body, "[00:01.000] [Sam] Hi.\n[00:01.000] [Lee] Hi Sam.")
+        self.assertEqual(names, ["Sam", "Lee"])

@@ -67,13 +67,15 @@ def subtitle_turns(text):
         if not cue:
             continue
         body = " ".join(lines[index + 1:]).strip()
-        voice = re.match(r"<v(?:\.[^ >]+)*\s+([^>]+)>", body)
-        body = html.unescape(re.sub(r"<[^<>]*>", "", body)).strip()
-        name = html.unescape(voice[1]) if voice else None
-        if not name and (label := LABEL.match(body)):
-            name, body = label[1] or label[2], label[3]
-        if body:
-            yield cue[1], name, body, seconds(cue[2])
+        # WebVTT permits multiple voice spans in a single cue.
+        parts = re.split(r"<v(?:\.[^ >]+)*\s+([^>]+)>", body)
+        for i in range(0, len(parts), 2):
+            name = html.unescape(parts[i - 1]) if i else None
+            speech = html.unescape(re.sub(r"<[^<>]*>", "", parts[i])).strip()
+            if not name and (label := LABEL.match(speech)):
+                name, speech = label[1] or label[2], label[3]
+            if speech:
+                yield cue[1], name, speech, seconds(cue[2])
 
 
 def text_turns(text):
@@ -103,9 +105,12 @@ def parse_transcript(text, extension, author=""):
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\ufeff \t\n")
     if "\x00" in text or len(text.encode()) > MAX_BYTES:
         raise ValueError("Invalid text")
-    if extension in ("vtt", "srt") or text.startswith("WEBVTT") or any(
-        CUE.match(line) for line in text.splitlines()
-    ):
+    # A time range in the middle of prose can be an agenda item.
+    first_lines = text.split("\n", 2)
+    starts_with_cue = CUE.match(first_lines[0]) or (
+        first_lines[0].isdigit() and len(first_lines) > 1 and CUE.match(first_lines[1])
+    )
+    if extension in ("vtt", "srt") or text.startswith("WEBVTT") or starts_with_cue:
         turns = subtitle_turns(text)
     else:
         section = re.search(r"^## Timestamped transcript[ \t]*$", text, re.M) or re.search(r"^## Transcript[ \t]*$", text, re.M)
