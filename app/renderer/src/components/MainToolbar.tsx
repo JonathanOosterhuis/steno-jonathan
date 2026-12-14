@@ -1,8 +1,10 @@
 import * as React from 'react';
-import { FileArchive, FileAudio, MessageSquare, MoreHorizontal, Monitor, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { FileArchive, FileAudio, FileText, MessageSquare, MoreHorizontal, Monitor, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import type { UseMutationResult } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { ImportTranscriptDialog } from '@/components/ImportTranscriptDialog';
+import { t } from '@/i18n';
 import { AudioWave } from '@/components/AudioWave';
 import {
   Popover,
@@ -194,6 +196,7 @@ function RecordingOptionsPopover({
   // import's progress then shows as a processing row in the meeting list,
   // not in this (now closed) popover.
   const [open, setOpen] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
   const importMeeting = useImportMeetingPackage();
   const recording = useRecording();
   const transferBlocked = disabled || recording.isLoading || recording.status !== 'idle'
@@ -201,6 +204,7 @@ function RecordingOptionsPopover({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
+      <ImportTranscriptDialog open={importOpen} onOpenChange={setImportOpen} />
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
@@ -216,7 +220,7 @@ function RecordingOptionsPopover({
         </TooltipTrigger>
         <TooltipContent side="bottom">Recording options</TooltipContent>
       </Tooltip>
-      <PopoverContent align="end" className="w-72" data-recording-options>
+      <PopoverContent align="end" className="max-h-[80vh] w-72 overflow-y-auto" data-recording-options>
         <div className="space-y-3">
           <div className="space-y-0.5">
             <p className="text-sm font-medium">Recording options</p>
@@ -273,6 +277,18 @@ function RecordingOptionsPopover({
               </p>
             </div>
           </button>
+          <Button
+            variant="outline"
+            className="w-full justify-start gap-2"
+            disabled={transferBlocked}
+            onClick={() => {
+              setOpen(false);
+              setImportOpen(true);
+            }}
+          >
+            <FileText className="size-4" />
+            {t('importTranscript.action')}
+          </Button>
           {isMac && (
             <button
               type="button"

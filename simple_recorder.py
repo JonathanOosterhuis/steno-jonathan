@@ -3449,6 +3449,21 @@ def speaker_title_names(summary_file):
     print(json.dumps(_suggested_title_names(summary_file)))
 
 
+@cli.command(name='import-transcript')
+@click.argument('source', type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def import_transcript_cmd(source):
+    from src.config import get_data_dirs
+    from src.transcript_import import import_transcript
+
+    try:
+        options = json.loads(source.with_name("options.json").read_text(encoding="utf-8"))
+        target = import_transcript(source, get_data_dirs()["output"], options["author"], options["started"])
+        print(json.dumps({"success": True, "summaryFile": str(target)}))
+    except Exception as exc:
+        logger.warning("Transcript import failed: %s", type(exc).__name__)
+        print(json.dumps({"success": False}))
+
+
 @cli.command()
 def list_meetings():
     """List all processed meetings - optimized for fast loading"""
@@ -3817,7 +3832,10 @@ def reprocess(summary_file, regenerate_title, retranscribe):
         # since re.match(None) raises.
         automatic_title = (existing_data.get('session_info', {}).get('auto_title_base') == session_name
                            and bool(session_name)) or not session_name or bool(_AUTO_NAMED_PATTERN.match(session_name or ""))
-        if regenerate_title or not session_name or _AUTO_NAMED_PATTERN.match(session_name):
+        first_import = (existing_session_info.get("imported_transcript")
+                        and existing_session_info.get("notes_generated") is False
+                        and (session_name or "").startswith("Conversation - "))
+        if regenerate_title or first_import or not session_name or _AUTO_NAMED_PATTERN.match(session_name):
             # generate_title logs its own failure detail and returns None rather
             # than raising, so a failure just leaves the current name standing.
             generated_title = recorder.summarizer.generate_title(
@@ -3950,7 +3968,7 @@ def reprocess(summary_file, regenerate_title, retranscribe):
             parsed = recorder._parse_streamed_markdown(streamed_md)
             existing_data.update({
                 "summary": parsed.get("summary", "") or "",
-                "participants": existing_participants if continuing and existing_participants
+                "participants": existing_participants if (continuing or existing_session_info.get("imported_transcript")) and existing_participants
                     else (parsed.get("participants", []) or []),
                 "discussion_areas": parsed.get("discussion_areas", []) or [],
                 "key_points": parsed.get("key_points", []) or [],
