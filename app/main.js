@@ -6805,7 +6805,7 @@ ipcMain.handle('start-recording-ui', async (_, sessionName, trigger, appendTo) =
     // that (no timeout of its own) could otherwise hang this indefinitely
     // and silently drop recording_started for the recording entirely.
     const recordingTrigger = RECORDING_TRIGGERS.has(trigger) ? trigger : 'manual';
-    if (recordingTrigger === 'hotkey') exposeMainWindow();
+    // The renderer opens the live transcript without bringing Steno to the front.
     withTimeout(getCalendarEventForNow(), 2500)
       .then((calEvent) => {
         trackEvent('recording_started', {
