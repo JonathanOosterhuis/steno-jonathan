@@ -73,3 +73,33 @@ test('record_hotkey_enabled gates the real global-shortcut registration; toggle 
   // Keystone: the real user-data dir is byte-for-byte untouched.
   expect(fileSig(realUserDataDir())).toBe(realDirBefore);
 });
+
+test('starting a recording by shortcut keeps a hidden window in the background', async ({ launchApp, userDataDir }) => {
+  writeUserConfig(userDataDir, {
+    privacy_notice_seen: true,
+    telemetry_enabled: false,
+    transcription_engine: 'whisper',
+    system_audio_enabled: false,
+  });
+  const { app, page } = await launchApp({
+    fakeAudio: true,
+    releaseHighlightsSeen: true,
+    // Headless mode would suppress the very window activation under test.
+    env: { STENOAI_E2E_HEADLESS: '0', STENOAI_E2E_RECORD_ACCEL: ACCEL },
+  });
+  await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.hide();
+    win.webContents.send('toggle-recording-hotkey');
+  });
+  await expect(page).toHaveURL(/#\/recording$/);
+  await expect(page.getByTestId('transcription-pill')).toBeVisible();
+  expect(await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    return { visible: win.isVisible(), focused: win.isFocused() };
+  })).toEqual({ visible: false, focused: false });
+  await page.getByRole('button', { name: 'Discard recording', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Discard recording' }).click();
+  await expect.poll(() => page.evaluate(() => window.stenoai.recording.getQueue().then(q => q.hasRecording))).toBe(false);
+});
