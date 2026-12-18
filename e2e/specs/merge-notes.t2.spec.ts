@@ -4,7 +4,7 @@ import path from 'path';
 import { startMockOllama } from '../fixtures/mock-ollama';
 import { writeUserConfig } from '../fixtures/user-config';
 
-test('merges two saved notes in chronological order and preserves the originals', async ({ launchApp, userDataDir }) => {
+test('merging replaces both library entries and preserves the original files', async ({ launchApp, userDataDir }) => {
   const output = path.join(userDataDir, 'output');
   mkdirSync(output, { recursive: true });
   const first = path.join(output, 'first_summary.md');
@@ -64,7 +64,8 @@ test('merges two saved notes in chronological order and preserves the originals'
     const listed = await page.evaluate(() => window.stenoai.meetings.list());
     expect(listed.success).toBe(true);
     if (!listed.success) throw new Error('Could not list meetings');
-    expect(listed.meetings).toHaveLength(3);
+    expect(listed.meetings).toHaveLength(1);
+    expect(merged.session_info.merged_sources).toEqual(['first_summary.md', 'second_summary.json']);
     const saved = listed.meetings.filter(meeting => meeting.session_info.summary_file.endsWith(mergedName));
     expect(saved).toHaveLength(1);
     expect(saved[0].session_info.merged_title_participants).toEqual(['Jettie']);
@@ -81,8 +82,23 @@ test('merges two saved notes in chronological order and preserves the originals'
     expect(refreshed.session_info.notes_stale).toBeUndefined();
     expect(refreshed.participants).toEqual(['Person Alpha', 'Person Beta']);
     expect(refreshed.user_notes).toBe(merged.user_notes);
+    expect(refreshed.session_info.merged_sources).toEqual(merged.session_info.merged_sources);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Person Beta, Jettie · Earlier discussion (merged)' })).toBeVisible();
+    const afterReload = await page.evaluate(() => window.stenoai.meetings.list());
+    if (!afterReload.success) throw new Error('Could not reload meetings');
+    expect(afterReload.meetings).toHaveLength(1);
+    const deletion = await page.evaluate(note => window.stenoai.meetings.delete(note), afterReload.meetings[0]);
+    if (!deletion.success || !deletion.id) throw new Error('Could not delete the merged note');
+    const restored = await page.evaluate(() => window.stenoai.meetings.list());
+    if (!restored.success) throw new Error('Could not list restored meetings');
+    expect(restored.meetings.map(m => path.basename(m.session_info.summary_file)).sort())
+      .toEqual(['first_summary.md', 'second_summary.json']);
+    const undo = await page.evaluate(id => window.stenoai.meetings.undoDelete(id), deletion.id);
+    expect(undo.success).toBe(true);
+    const undone = await page.evaluate(() => window.stenoai.meetings.list());
+    if (!undone.success) throw new Error('Could not list meetings after undo');
+    expect(undone.meetings.map(m => path.basename(m.session_info.summary_file))).toEqual([mergedName]);
   } finally {
     await model.close();
   }

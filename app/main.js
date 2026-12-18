@@ -2811,7 +2811,8 @@ ipcMain.handle('select-audio-file', async () => {
 ipcMain.handle('list-meetings', async () => {
   try {
     const result = await runPythonScript('simple_recorder.py', ['list-meetings'], true); // Silent mode
-    return { success: true, meetings: JSON.parse(result) };
+    const { visibleMeetings } = require('./merge-meetings');
+    return { success: true, meetings: visibleMeetings(JSON.parse(result)) };
   } catch (error) {
     return { success: false, error: error.message };
   }
@@ -3164,6 +3165,7 @@ ipcMain.handle('merge-meetings', async (_event, firstFile, secondFile) => {
     )).digest('hex');
     const summaryFile = path.join(path.dirname(sources[0].realPath), `merged-${key}_summary.json`);
     merged.session_info.summary_file = summaryFile;
+    merged.session_info.merged_sources = sources.map(source => path.basename(source.realPath));
     const document = JSON.stringify(merged, null, 2);
     if (Buffer.byteLength(document) > STORE_DOCUMENT_LIMIT) {
       return { success: false, error: 'The combined note is too large.' };

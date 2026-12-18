@@ -1,5 +1,7 @@
 'use strict';
 
+const path = require('node:path');
+
 const timestampPattern = /^\[(\d{1,3}:\d{2}(?::\d{2})?(?:\.\d+)?)\](?=\s+\[[^\]]+\])/gm;
 const transcriptOf = note => (note.diarised_text || note.transcript || '').trim();
 const dateOf = note => Date.parse(note.session_info.processed_at);
@@ -72,4 +74,25 @@ function mergeMeetings([first, second]) {
   };
 }
 
-module.exports = { mergeMeetings };
+// The library deduplicates notes by file stem across storage roots. Keep
+// originals intact for audio, snapshots and recovery if a merge is removed.
+// Collect references before filtering so a merge of a merge hides all parts.
+function visibleMeetings(meetings) {
+  const nameOf = meeting => {
+    const file = meeting?.session_info?.summary_file;
+    return typeof file === 'string' ? path.basename(file) : '';
+  };
+  const hidden = new Set();
+  for (const meeting of meetings) {
+    const name = nameOf(meeting);
+    const sources = meeting?.session_info?.merged_sources;
+    if (!/^merged-[a-f0-9]{64}_summary\.json$/.test(name) ||
+        !Array.isArray(sources) || sources.length !== 2 || sources[0] === sources[1] ||
+        !sources.every(file => typeof file === 'string' && file !== name &&
+          /^[^/\\]+_summary\.(md|json)$/.test(file))) continue;
+    for (const file of sources) hidden.add(file);
+  }
+  return meetings.filter(meeting => !hidden.has(nameOf(meeting)));
+}
+
+module.exports = { mergeMeetings, visibleMeetings };
