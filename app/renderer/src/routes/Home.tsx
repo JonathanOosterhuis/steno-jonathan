@@ -21,6 +21,7 @@ import { pickInProgressEvent } from '@/lib/calendar';
 import { heroHeadline, heroSubtitle } from '@/lib/hero';
 import { searchNotes } from '@/lib/noteSearch';
 import { navigate } from '@/lib/router';
+import { groupPrevious } from '@/lib/groupPrevious';
 import { UI_LOCALE } from '@/lib/locale';
 
 interface HomeProps {
@@ -62,18 +63,12 @@ export function Home({ mode }: HomeProps) {
   // events whose end time has passed roll off the list without
   // waiting for the next calendar refetch (which could be many
   // minutes). Minute precision is plenty — events are minute-grained
-  // at best. Gated on `mode === 'home'` so the timer doesn't run on
-  // /meetings where this widget isn't rendered.
+  // at best. Both Home and All notes also refresh their day labels at midnight.
   const [upcomingTickMs, setUpcomingTickMs] = React.useState<number>(() => Date.now());
   React.useEffect(() => {
-    if (mode !== 'home') return;
-    // Refresh immediately on (re)entering Home, otherwise the hero copy
-    // is whatever `upcomingTickMs` was when the user last navigated away
-    // — potentially many minutes stale until the 60s interval fires.
-    setUpcomingTickMs(Date.now());
     const id = setInterval(() => setUpcomingTickMs(Date.now()), 60_000);
     return () => clearInterval(id);
-  }, [mode]);
+  }, []);
 
   // Landing on Home is a recording-intent signal — nudge main to re-warm the
   // Parakeet model so the first record isn't a cold load. Fire-and-forget;
@@ -219,7 +214,8 @@ export function Home({ mode }: HomeProps) {
     if (!search.trim()) return previous;
     return searchNotes(previous, search);
   }, [mode, previous, search]);
-  const groups = React.useMemo(() => groupPrevious(filtered), [filtered]);
+  const today = new Date(upcomingTickMs).setHours(0, 0, 0, 0);
+  const groups = React.useMemo(() => groupPrevious(filtered, new Date(today)), [filtered, today]);
 
   // Calendar-connect nudge: most new users don't realise Steno can
   // surface their meetings until something tells them. Show a small
@@ -756,7 +752,7 @@ export function Home({ mode }: HomeProps) {
               </div>
             ) : (
               groups.map((g) => (
-                <div key={g.label}>
+                <div key={g.key}>
                   <div
                     className="pb-2 pt-4 text-[11.5px] font-medium tracking-[0.02em]"
                     style={{ color: 'var(--fg-2)' }}
@@ -859,46 +855,4 @@ function firstFolderName(
   const id = m.folders?.[0] ?? m.session_info.folders?.[0];
   if (!id) return undefined;
   return folderName.get(id);
-}
-
-interface Group {
-  label: string;
-  items: Meeting[];
-}
-
-function groupPrevious(meetings: Meeting[]): Group[] {
-  const groups: Record<string, Meeting[]> = {};
-  const order: string[] = [];
-  const now = new Date();
-  const sorted = [...meetings].sort((a, b) => {
-    const ta = new Date(a.session_info.processed_at ?? a.session_info.updated_at ?? 0).getTime();
-    const tb = new Date(b.session_info.processed_at ?? b.session_info.updated_at ?? 0).getTime();
-    return tb - ta;
-  });
-  for (const m of sorted) {
-    const raw = m.session_info.processed_at ?? m.session_info.updated_at;
-    const label = raw ? groupLabel(new Date(raw), now) : 'Earlier';
-    if (!groups[label]) {
-      groups[label] = [];
-      order.push(label);
-    }
-    groups[label].push(m);
-  }
-  return order.map((label) => ({ label, items: groups[label] }));
-}
-
-function groupLabel(d: Date, now: Date): string {
-  const sameDay = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-  if (sameDay(d, now)) return 'Today';
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (sameDay(d, yesterday)) return 'Yesterday';
-  const age = now.getTime() - d.getTime();
-  if (age < 7 * 24 * 60 * 60 * 1000) {
-    return d.toLocaleDateString(UI_LOCALE, { weekday: 'long' });
-  }
-  return d.toLocaleDateString(UI_LOCALE, { weekday: 'short', day: 'numeric', month: 'short' });
 }
