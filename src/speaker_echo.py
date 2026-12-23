@@ -245,6 +245,10 @@ def remove_transcript_echoes(mic_segments, system_segments, mic_path, system_pat
         return None
     try:
         references = [s for s in system_segments if _timed(s)]
+        # Whole-channel responses have no timing on either side. Let the
+        # caller deduplicate them without guessing times for mixed input.
+        if not references and not any(map(_timed, mic_segments)):
+            return None
         with wave.open(str(mic_path), "rb") as mic, wave.open(str(system_path), "rb") as call:
             if any(w.getparams()[:3] != (1, 2, 16000) for w in (mic, call)):
                 return None

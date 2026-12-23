@@ -216,3 +216,19 @@ class TranscriptEchoTests(unittest.TestCase):
         self.assertEqual(speech_span(segment), (0.4, 4.2))
         self.assertEqual(remove_transcript_echoes(
             [segment], [segment], self.mic, self.call), ([segment], [segment]))
+
+    @patch("src.transcriber._run_steno_diarize", return_value=None)
+    @patch("src.transcriber._identity_matching_enabled", return_value=False)
+    def test_untimed_provider_uses_text_fallback_for_identical_channels(self, identity, diarize):
+        from src.transcriber import WhisperTranscriber
+
+        engine = WhisperTranscriber.__new__(WhisperTranscriber)
+        engine.backend = "openai-asr"
+        engine._split_stereo_to_channels = Mock(return_value=(self.mic, self.call, 6.0))
+        engine._check_rms_energy = Mock(return_value=True)
+        phrase = "This is the same whole-channel transcript."
+        segment = dict(start=0.0, end=0.0, has_timestamps=False, text=phrase)
+        engine.transcribe_audio = Mock(return_value={"text": phrase, "segments": [segment]})
+        result = engine.transcribe_diarised(self.mic.parent / "source.webm")
+        self.assertEqual(result["text"], phrase)
+        self.assertEqual(result["turn_manifest"], [])
