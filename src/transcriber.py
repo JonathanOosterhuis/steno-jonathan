@@ -1057,7 +1057,7 @@ def _find_nearest_diar_segment(
 
 
 def _assign_asr_segments_to_diar_segments(
-    asr_segments: list[dict], diar_segments: list[dict]
+    asr_segments: list[dict], diar_segments: list[dict], *, turn_ranges=None,
 ) -> list[dict]:
     """Assign each ASR (Parakeet) sentence to the diarizer segment(s) it
     belongs to.
@@ -1096,6 +1096,11 @@ def _assign_asr_segments_to_diar_segments(
 
     unplaceable: list[dict] = []
     texts_by_segment: dict[int, list[str]] = {i: [] for i in range(len(diar_segments))}
+    # Diarizer boundaries can be shorter than the text assigned to them.
+    # Preserve every contributing ASR interval for the later echo check.
+    from src.speaker_echo import speech_span, token_span
+
+    spans = {}
     for asr_segment in asr_segments:
         text = (asr_segment.get("text") or "").strip()
         if not text:
@@ -1116,6 +1121,7 @@ def _assign_asr_segments_to_diar_segments(
         if multi_speaker_span:
             run_index: Optional[int] = None
             run_words: list[str] = []
+            run_tokens = []
             for token in tokens:
                 token_text = token.get("text") or ""
                 if not token_text.strip():
@@ -1133,14 +1139,19 @@ def _assign_asr_segments_to_diar_segments(
                     # buffered in run_words and lead that first run, so the
                     # sentence's word order survives either way.
                     run_words.append(token_text)
+                    run_tokens.append(token)
                     continue
                 if run_index is not None and idx != run_index:
                     texts_by_segment[run_index].append("".join(run_words))
+                    spans.setdefault(run_index, []).append(token_span(run_tokens))
                     run_words = []
+                    run_tokens = []
                 run_index = idx
+                run_tokens.append(token)
                 run_words.append(token_text)
             if run_index is not None and run_words:
                 texts_by_segment[run_index].append("".join(run_words))
+                spans.setdefault(run_index, []).append(token_span(run_tokens))
             elif run_index is None:
                 # Not one word in the sentence could be placed -- including
                 # the case where the token list carries no usable text at
@@ -1152,11 +1163,16 @@ def _assign_asr_segments_to_diar_segments(
             )
             if idx is not None:
                 texts_by_segment[idx].append(text)
+                if turn_ranges is not None:
+                    spans.setdefault(idx, []).append(speech_span(asr_segment))
             else:
                 unplaceable.append(asr_segment)
 
     for i, segment in enumerate(diar_segments):
         segment["text"] = " ".join(t.strip() for t in texts_by_segment[i] if t.strip()).strip()
+        if turn_ranges is not None and i in spans:
+            key = (segment["start"], segment["speaker"], segment["text"])
+            turn_ranges.setdefault(key, []).extend(spans[i])
     return unplaceable
 
 
@@ -1779,6 +1795,7 @@ def _tag_channel_segments(
     allow_self_match: bool = False,
     clusters_out: Optional[dict] = None,
     precomputed_diarization=None,
+    turn_ranges=None,
 ) -> list[tuple[Optional[float], str, str, Optional[str]]]:
     """Build (start, label, text, raw_diarization_speaker_id) tuples for
     one channel's ASR segments. raw_diarization_speaker_id is the EXACT
@@ -1885,7 +1902,9 @@ def _tag_channel_segments(
                         allow_self_match,
                         eligible_speaker_ids,
                     )
-                    unplaceable = _assign_asr_segments_to_diar_segments(asr_segments, diar_segments)
+                    unplaceable = _assign_asr_segments_to_diar_segments(
+                        asr_segments, diar_segments, turn_ranges=turn_ranges,
+                    )
                     diar_tagged = []
                     for segment in diar_segments:
                         text = (segment.get("text") or "").strip()
@@ -4137,29 +4156,20 @@ class WhisperTranscriber:
                     "error": empty_error or "transcription returned empty",
                 }
 
-            # Compare before labelling or text-based deduplication: mic echoes
-            # can receive any speaker label and the quieter ASR can mishear
-            # them. Keep the clean system version for both notes and export.
-            acoustic_match = False
-            if mic_segments and system_segments:
-                from src.speaker_echo import remove_transcript_echoes
+            # A completed acoustic comparison is authoritative even when
+            # no echo was found. Text alone cannot distinguish a real reply.
+            from src.speaker_echo import remove_transcript_echoes, remove_turn_echoes
 
-                cleaned = remove_transcript_echoes(
-                    mic_segments, system_segments, mic_path, system_path,
-                )
-
-                acoustic_match = len(cleaned) < len(mic_segments)
-                mic_segments = cleaned
-
-            # Fall back to the legacy text/RMS heuristics only if we found
-            # no acoustic match. Otherwise the remaining local replies can
-            # cause the text-only pass to erase the clean call they repeat.
-            if not acoustic_match and mic_segments and system_segments:
+            cleaned = remove_transcript_echoes(mic_segments, system_segments, mic_path, system_path)
+            if cleaned is not None:
+                mic_segments, system_segments = cleaned
+            mic_ranges, call_ranges = {}, {}
+            if cleaned is None and mic_segments and system_segments:
                 mic_segments, system_segments = _drop_per_segment_bleed(
                     mic_segments, system_segments,
                     mic_path=mic_path, system_path=system_path,
                 )
-            if not acoustic_match and mic_segments and system_segments:
+            if cleaned is None and mic_segments and system_segments:
                 mic_text = ' '.join(s.get('text', '') for s in mic_segments)
                 sys_text = ' '.join(s.get('text', '') for s in system_segments)
                 similarity = _token_jaccard(mic_text, sys_text)
@@ -4188,6 +4198,7 @@ class WhisperTranscriber:
                     allow_self_match=identity_enabled,
                     clusters_out=mic_clusters if identity_enabled else None,
                     precomputed_diarization=(mic_result or {}).get("_speaker_diarization"),
+                    turn_ranges=mic_ranges,
                 )
             )
             tagged.extend(
@@ -4196,13 +4207,12 @@ class WhisperTranscriber:
                     system_segments, system_path, duration, "Others",
                     clusters_out=system_clusters if identity_enabled else None,
                     precomputed_diarization=(sys_result or {}).get("_speaker_diarization"),
+                    turn_ranges=call_ranges,
                 )
             )
             tagged.sort(key=lambda t: t[0])
-            if mic_segments and system_segments:
-                from src.speaker_echo import remove_turn_echoes
-
-                tagged = remove_turn_echoes(tagged, mic_path, system_path)
+            if cleaned is not None and mic_segments and system_segments:
+                tagged = remove_turn_echoes(tagged, mic_path, system_path, mic_ranges, call_ranges)
             # Both label helpers preserve turn order and operate on five fields.
             # Keep the cloud-ASR timing flag paired with its original turn.
             label_turns = [item[:5] for item in tagged]
@@ -4216,7 +4226,7 @@ class WhisperTranscriber:
                 for resolved, original in zip(resolved_labels, tagged)
             ]
 
-            if not acoustic_match:
+            if cleaned is None:
                 echo_candidates = []
                 system_references = []
                 for index, item in enumerate(tagged):
