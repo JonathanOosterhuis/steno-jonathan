@@ -1098,6 +1098,8 @@ def _assign_asr_segments_to_diar_segments(
     texts_by_segment: dict[int, list[str]] = {i: [] for i in range(len(diar_segments))}
     # Diarizer boundaries can be shorter than the text assigned to them.
     # Preserve every contributing ASR interval for the later echo check.
+    from src.speaker_echo import speech_span, token_span
+
     spans = {}
     for asr_segment in asr_segments:
         text = (asr_segment.get("text") or "").strip()
@@ -1119,7 +1121,7 @@ def _assign_asr_segments_to_diar_segments(
         if multi_speaker_span:
             run_index: Optional[int] = None
             run_words: list[str] = []
-            run_spans = []
+            run_tokens = []
             for token in tokens:
                 token_text = token.get("text") or ""
                 if not token_text.strip():
@@ -1137,19 +1139,19 @@ def _assign_asr_segments_to_diar_segments(
                     # buffered in run_words and lead that first run, so the
                     # sentence's word order survives either way.
                     run_words.append(token_text)
-                    run_spans.append((t_start, t_end))
+                    run_tokens.append(token)
                     continue
                 if run_index is not None and idx != run_index:
                     texts_by_segment[run_index].append("".join(run_words))
-                    spans.setdefault(run_index, []).append(_token_span(run_spans))
+                    spans.setdefault(run_index, []).append(token_span(run_tokens))
                     run_words = []
-                    run_spans = []
+                    run_tokens = []
                 run_index = idx
-                run_spans.append((t_start, t_end))
+                run_tokens.append(token)
                 run_words.append(token_text)
             if run_index is not None and run_words:
                 texts_by_segment[run_index].append("".join(run_words))
-                spans.setdefault(run_index, []).append(_token_span(run_spans))
+                spans.setdefault(run_index, []).append(token_span(run_tokens))
             elif run_index is None:
                 # Not one word in the sentence could be placed -- including
                 # the case where the token list carries no usable text at
@@ -1161,7 +1163,8 @@ def _assign_asr_segments_to_diar_segments(
             )
             if idx is not None:
                 texts_by_segment[idx].append(text)
-                spans.setdefault(idx, []).append((start, end))
+                if turn_ranges is not None:
+                    spans.setdefault(idx, []).append(speech_span(asr_segment))
             else:
                 unplaceable.append(asr_segment)
 
@@ -1171,12 +1174,6 @@ def _assign_asr_segments_to_diar_segments(
             key = (segment["start"], segment["speaker"], segment["text"])
             turn_ranges.setdefault(key, []).extend(spans[i])
     return unplaceable
-
-
-def _token_span(spans):
-    if any(not (0 <= start < end and math.isfinite(end)) for start, end in spans):
-        return (0, 0)
-    return min(a for a, _ in spans), max(b for _, b in spans)
 
 
 # How often to print a HEARTBEAT: line while blocked on work that cannot

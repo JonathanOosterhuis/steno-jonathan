@@ -201,3 +201,18 @@ class TranscriptEchoTests(unittest.TestCase):
         turn = dict(start=0.4, end=4.8, text="Okay, yes.")
         self.assertEqual(remove_transcript_echoes(
             [turn], [turn], self.mic, self.call), ([turn], [turn]))
+
+    def test_punctuation_delay_does_not_mask_real_words(self):
+        from src.speaker_echo import speech_span
+
+        segment = dict(start=0.4, end=4.8, text="Okay.", tokens=[
+            dict(start=0.4, end=0.9, text="Okay"),
+            dict(start=4.6, end=4.8, text="."),
+        ])
+        self.assertEqual(speech_span(segment), (0.4, 0.9))
+        segment["text"] = "Okay, yes."
+        self.assertEqual(speech_span(segment), (0.4, 4.8))
+        segment["tokens"].insert(1, dict(start=3.0, end=4.2, text=" yes"))
+        self.assertEqual(speech_span(segment), (0.4, 4.2))
+        self.assertEqual(remove_transcript_echoes(
+            [segment], [segment], self.mic, self.call), ([segment], [segment]))

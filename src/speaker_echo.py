@@ -6,6 +6,7 @@ import re
 import subprocess
 import wave
 from difflib import SequenceMatcher
+from statistics import median
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,8 @@ _MARGIN = 0.2
 _MIN_OVERLAP = 0.8
 _MIN_CORRELATION = 0.27
 _MAX_SAMPLES = 9
+# RMS 10 on a signed 16-bit input is about -70 dBFS.
+_NOISE_POWER = 10 ** 2
 
 
 def _intervals(segments):
@@ -45,11 +48,11 @@ def _matching_audio(ffmpeg, recording, midpoint):
     margin = round(_RATE * _MARGIN)
     mic = stereo[margin:-margin, 0]
     call = stereo[:, 1]
-    return _echo_match(mic, call, margin) >= _MIN_CORRELATION
+    return _matches_direction([_alignment(mic, call, margin)], _MIN_CORRELATION)
 
 
-def _echo_match(mic, call, offset):
-    """Score only a delayed copy, or an attenuated copy at near-zero lag.
+def _alignment(mic, call, offset):
+    """Measure correlation, delay and power ratio at the best alignment.
 
     offset is the position of mic's first sample on the padded call timeline.
     Compare power at the best alignment, before any loudness normalization.
@@ -63,17 +66,29 @@ def _echo_match(mic, call, offset):
     norm = np.sqrt((mic @ mic) * (energy[len(mic):] - energy[:-len(mic)]))
     similarity = abs(np.correlate(call, mic, "valid")) / np.maximum(norm, 1)
     best = int(similarity.argmax())
-    lag = offset - best
     source_power = energy[best + len(mic)] - energy[best]
     copy_power = mic @ mic
-    # Within 1 ms the delay is ambiguous. Require a clear level difference
-    # (3 dB) there. Elsewhere reject a leading or much louder signal.
-    if abs(lag) <= _RATE // 1000:
-        if copy_power * 2 > source_power:
-            return 0.0
-    elif lag < 0 or copy_power > 2 * source_power:
-        return 0.0
-    return float(similarity[best])
+    return float(similarity[best]), offset - best, copy_power / max(source_power, 1)
+
+
+def _matches_direction(windows, threshold):
+    if not windows:
+        return False
+    scores, delays, ratios = zip(*windows)
+    # Check every speech window for independent audio. Use the median for
+    # direction because individual syllables can peak in room reflections.
+    if min(scores) < 0.18 or sum(scores) / len(scores) < threshold:
+        return False
+    # A clear change of direction within a turn can be a local reply.
+    if any(lag < -_RATE // 1000 and ratio > 2 and score >= _MIN_CORRELATION
+           for score, lag, ratio in windows):
+        return False
+    delay = median(delays)
+    ratio = median(ratios)
+    if abs(delay) <= _RATE // 1000:
+        # Within 1 ms require at least 3 dB of attenuation.
+        return ratio <= 0.5
+    return delay > 0 and ratio <= 2
 
 
 def likely_mic_echo(recording, mic_segments, system_segments, offset=0):
@@ -154,12 +169,12 @@ def _window_scores(mic, call, start, end):
                               min(call.getnframes() // 4, b + margin))
         if len(remote) < len(local):
             raise EOFError
-        scores.append((_echo_match(local, remote, min(a, margin)), float(np.mean(local ** 2))))
+        scores.append((_alignment(local, remote, min(a, margin)), float(np.mean(local ** 2))))
     return scores
 
 
 def _is_duplicate(mic, call, segment, references):
-    start, end = segment["start"], segment["end"]
+    start, end = speech_span(segment)
     if end > min(mic.getnframes(), call.getnframes()) / 16000 or not 0.18 <= end - start <= 60:
         return False
     nearby = [s for s in references if s["end"] > start and s["start"] < end]
@@ -193,11 +208,28 @@ def _support(words, other):
 
 def _matches_windows(mic, call, start, end, threshold):
     scores = _window_scores(mic, call, start, end)
-    # Even a quiet reply after a loud echo is independent evidence.
-    active = [score for score, power in scores if power > 1]
-    if not active or min(active) < 0.18:
-        return False
-    return sum(active) / len(active) >= threshold
+    # Ignore the noise floor, never a fixed fraction of a loud first word.
+    return _matches_direction([alignment for alignment, power in scores if power > _NOISE_POWER], threshold)
+
+
+def speech_span(segment):
+    """Use all spoken tokens. A trailing punctuation mark can be seconds late."""
+    start, end = segment.get("start"), segment.get("end")
+    tokens = segment.get("tokens") or []
+    if not tokens or _words("".join(t.get("text") or "" for t in tokens)) != _words(segment["text"]):
+        return start, end
+    first, last = token_span(tokens)
+    return (first, last) if start <= first < last <= end else (start, end)
+
+
+def token_span(tokens):
+    """Invalid or missing bounds must not authorize filtering a split turn."""
+    spoken = [t for t in tokens if _words(t.get("text") or "")]
+    if not spoken or any(t.get("start") is None or t.get("end") is None
+                         or not (0 <= t["start"] <= t["end"] and math.isfinite(t["end"]))
+                         for t in spoken):
+        return (0, 0)
+    return min(t["start"] for t in spoken), max(t["end"] for t in spoken)
 
 
 def _timed(segment):
