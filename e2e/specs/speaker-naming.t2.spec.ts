@@ -388,7 +388,7 @@ test('identification aids: sample_text/is_likely_artifact/recording_available an
           embedding: [1.0, 0.0], speech_duration_seconds: 5.0, segment_count: 2,
           segments: [{ start: 0.5, end: 2.5 }, { start: 4.0, end: 7.0 }],
         },
-        // The real-library echo-artifact shape: many short scattered turns.
+        // Short mic turns alone are insufficient evidence of an echo.
         SPEAKER_1: {
           embedding: [0.0, 1.0], speech_duration_seconds: 5.0, segment_count: 10,
           segments: [{ start: 0.1, end: 0.3 }],
@@ -422,7 +422,7 @@ test('identification aids: sample_text/is_likely_artifact/recording_available an
   expect(suggestions.recording_available).toBe(true);
   expect(suggestions.channels.mic.SPEAKER_0.sample_text).toBe('this is a real substantial turn');
   expect(suggestions.channels.mic.SPEAKER_0.is_likely_artifact).toBe(false);
-  expect(suggestions.channels.mic.SPEAKER_1.is_likely_artifact).toBe(true);
+  expect(suggestions.channels.mic.SPEAKER_1.is_likely_artifact).toBe(false);
   // Never confirmed -- no matching SpeakerPrototype exists yet.
   expect(suggestions.channels.mic.SPEAKER_0.confirmed_by_user).toBeNull();
 

@@ -7467,6 +7467,9 @@ def suggest_speakers(meeting_stem):
     results_by_channel = suggest_speakers_for_meeting(merged_by_channel, profiles)
 
     people_by_id = {person["person_id"]: person for person in profiles}
+    from src.speaker_echo import likely_mic_echo
+
+    system_clusters = ((sidecar.get("channels") or {}).get("system") or {}).get("clusters") or {}
     channels_out = {}
     # People whose confirmation in this meeting was made against a run that
     # no longer describes anything on screen, keyed by person id so someone
@@ -7546,7 +7549,7 @@ def suggest_speakers(meeting_stem):
                     stale_assignments.setdefault(person["person_id"], person["display_name"])
             raw = raw_clusters_by_id[sid]
             try:
-                source, _ = _cluster_recording_source(raw, meeting_stem)
+                source, offset = _cluster_recording_source(raw, meeting_stem)
                 if source not in recording_cache:
                     recording_cache[source] = _find_recording_for_stem(dirs["recordings"], source)
                 can_play = recording_cache[source] is not None
@@ -7561,6 +7564,21 @@ def suggest_speakers(meeting_stem):
                 and prior.get("source_recording") != context.source_recording
                 for prototype in recognized.get("prototypes") or []
             )
+            # Short answers are normal for a local speaker. Only demote a
+            # mic row when the same sound recurs on the call channel.
+            artifact = False
+            if (not confirmed_by_user and not recognized and not context.contains_multiple_speakers
+                    and not context.review_state and r.status == "none"):
+                if channel_name == "mic" and can_play:
+                    artifact = likely_mic_echo(
+                        recording_cache[source], pooled_segments,
+                        (seg for other in system_clusters.values()
+                         if other.get("source_recording") == raw.get("source_recording")
+                         for seg in other.get("segments") or []),
+                        offset,
+                    )
+                elif channel_name != "mic":
+                    artifact = avg_turn < SUGGESTION_MIN_AVG_TURN_SECONDS
             cluster_out[sid] = {
                 "from_continuation": context.source_recording is not None,
                 "recording_available": can_play,
@@ -7625,14 +7643,7 @@ def suggest_speakers(meeting_stem):
                 # what makes it survive a remount and a restart. Changes no
                 # score and no status: it is progress, not evidence.
                 "review_state": context.review_state,
-                # Same signal already used to gate suggestion status (real-
-                # data-validated this session against the echo/crosstalk
-                # artifact pattern) -- reused here to flag likely-artifact
-                # rows so the review panel can hide them by default instead
-                # of showing every raw diarizer cluster as equally
-                # actionable noise. Never excludes a cluster from the
-                # sidecar or from confirm-speaker -- purely a UI hint.
-                "is_likely_artifact": avg_turn < SUGGESTION_MIN_AVG_TURN_SECONDS,
+                "is_likely_artifact": artifact,
                 "confirmed_by_user": confirmed_by_user,
                 "confirmed_person_id": confirmed_person_id,
             }

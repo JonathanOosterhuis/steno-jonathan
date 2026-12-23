@@ -351,14 +351,8 @@ export function channelClusterCapacity(
  * generic actions. Lives inside MeetingDetail's content flow, gated on
  * `is_diarised` -- see the speaker_identification plan doc's Phase 4.
  *
- * Two kinds of row are hidden BY DEFAULT but stay reachable via the "Show N
- * filtered rows" toggle -- never silently dropped, since a human might
- * legitimately want to review either: rows with status "none" AND zero
- * candidates (nothing actionable at all -- in practice almost always the
- * device owner's own mic-channel cluster, and the shape a row takes on after
- * the person it pointed at is deleted), and rows flagged `is_likely_artifact`
- * (the real-data-validated echo/crosstalk pattern -- see
- * SUGGESTION_MIN_AVG_TURN_SECONDS).
+ * Suspected echoes and unidentifiable call rows stay reviewable through
+ * the filtered rows toggle. A mic row needs acoustic evidence to be hidden.
  */
 /** `action` names what the person actually clicked. Without it every
  * failure on this row read "Couldn't confirm", including a failed
@@ -444,36 +438,14 @@ export function SpeakerReviewPanel({
   const alreadyInMeeting = new Set(
     rows.map((row) => row.suggestion.confirmed_person_id).filter((id): id is string => !!id),
   );
-  // A row a human has explicitly marked stays in the main list even if its
-  // turn shape also matches the artifact heuristic -- hiding it behind
-  // "Show N filtered rows" would bury the undo for a deliberate action
-  // behind a toggle the user has no reason to open. Same for a row kept
-  // generic: the marking IS a deliberate action, and its undo lives on the
-  // row itself.
-  // "Nothing actionable at all" -- no suggestion, nobody to pick from. In
-  // practice almost always the device owner's own mic-channel cluster, which
-  // never matches a named person.
-  //
-  // Demoted into the filtered list rather than dropped outright. Deleting a
-  // person puts a row into exactly this shape (the backend recomputes
-  // candidates from the profiles, so the cluster that pointed at them is left
-  // with none), and until now the only thing keeping such a row on screen was
-  // a session-scoped `keepVisible` set the panel's own delete button filled.
-  // With deletion moved to Settings there is no such moment to hook into, and
-  // dropping the row would leave the cluster the user just detached from a
-  // person unreachable -- no way to give it a new name, no way to even see it.
-  // A reachable row behind the existing toggle survives a remount, which the
-  // old set never did.
-  const nothingActionable = (row: Row) =>
-    row.suggestion.status === 'none' && row.suggestion.candidates.length === 0;
-  // A row a human has explicitly marked or kept generic is never filtered:
-  // marking is a statement about the recording, not a dismissal, and its undo
-  // lives on the row itself -- burying that behind a toggle would hide the
-  // only way back from a misclick.
-  const isFiltered = (row: Row) =>
-    (row.suggestion.is_likely_artifact || (!row.suggestion.from_continuation && nothingActionable(row)))
-    && !row.suggestion.contains_multiple_speakers
-    && !isKeptGeneric(row.suggestion);
+  // A local guest can have no profile at all. Only hide mic rows with
+  // evidence of playback bleed, and always expose explicit review decisions.
+  const isFiltered = ({ channel, suggestion }: Row) =>
+    !suggestion.confirmed_by_user && !suggestion.confirmed_person_id
+    && !suggestion.recognized_in_continuation && suggestion.status === 'none'
+    && !suggestion.contains_multiple_speakers && !isKeptGeneric(suggestion)
+    && (suggestion.is_likely_artifact || (channel !== 'mic'
+      && !suggestion.from_continuation && suggestion.candidates.length === 0));
   const filteredRows = rows.filter(isFiltered);
   const primaryRows = rows.filter((row) => !isFiltered(row));
   const visibleRows = showFiltered ? rows : primaryRows;
