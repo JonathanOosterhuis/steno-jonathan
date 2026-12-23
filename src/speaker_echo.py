@@ -45,10 +45,15 @@ def _matching_audio(ffmpeg, recording, midpoint):
     margin = round(_RATE * _MARGIN)
     mic = stereo[margin:-margin, 0]
     call = stereo[:, 1]
-    return _correlation(mic, call) >= _MIN_CORRELATION
+    return _echo_match(mic, call, margin) >= _MIN_CORRELATION
 
 
-def _correlation(mic, call):
+def _echo_match(mic, call, offset):
+    """Score only a delayed copy, or an attenuated copy at near-zero lag.
+
+    offset is the position of mic's first sample on the padded call timeline.
+    Compare power at the best alignment, before any loudness normalization.
+    """
     import numpy as np
 
     mic = mic - mic.mean()
@@ -57,7 +62,18 @@ def _correlation(mic, call):
     energy = np.r_[0, np.cumsum(call ** 2)]
     norm = np.sqrt((mic @ mic) * (energy[len(mic):] - energy[:-len(mic)]))
     similarity = abs(np.correlate(call, mic, "valid")) / np.maximum(norm, 1)
-    return float(similarity.max())
+    best = int(similarity.argmax())
+    lag = offset - best
+    source_power = energy[best + len(mic)] - energy[best]
+    copy_power = mic @ mic
+    # Within 1 ms the delay is ambiguous. Require a clear level difference
+    # (3 dB) there. Elsewhere reject a leading or much louder signal.
+    if abs(lag) <= _RATE // 1000:
+        if copy_power * 2 > source_power:
+            return 0.0
+    elif lag < 0 or copy_power > 2 * source_power:
+        return 0.0
+    return float(similarity[best])
 
 
 def likely_mic_echo(recording, mic_segments, system_segments, offset=0):
@@ -138,13 +154,13 @@ def _window_scores(mic, call, start, end):
                               min(call.getnframes() // 4, b + margin))
         if len(remote) < len(local):
             raise EOFError
-        scores.append((_correlation(local, remote), float(np.mean(local ** 2))))
+        scores.append((_echo_match(local, remote, min(a, margin)), float(np.mean(local ** 2))))
     return scores
 
 
 def _is_duplicate(mic, call, segment, references):
     start, end = segment["start"], segment["end"]
-    if start < 0 or end > mic.getnframes() / mic.getframerate() or not 0.18 <= end - start <= 60:
+    if end > min(mic.getnframes(), call.getnframes()) / 16000 or not 0.18 <= end - start <= 60:
         return False
     nearby = [s for s in references if s["end"] > start and s["start"] < end]
     if not nearby:
@@ -177,68 +193,79 @@ def _support(words, other):
 
 def _matches_windows(mic, call, start, end, threshold):
     scores = _window_scores(mic, call, start, end)
-    peak = max(power for _, power in scores)
-    active = [score for score, power in scores if power >= peak * 0.03]
+    # Even a quiet reply after a loud echo is independent evidence.
+    active = [score for score, power in scores if power > 1]
     if not active or min(active) < 0.18:
         return False
     return sum(active) / len(active) >= threshold
 
 
-def remove_transcript_echoes(mic_segments, system_segments, mic_path, system_path):
-    """Keep the original call text. Never remove a speaker or a full channel by identity."""
-    def timed(s):
-        return (s.get("has_timestamps", True) and s.get("text")
-                and s.get("start") is not None and s.get("end") is not None
-                and math.isfinite(s["start"]) and math.isfinite(s["end"])
-                and s["end"] > s["start"])
+def _timed(segment):
+    return (segment.get("has_timestamps", True) and segment.get("text")
+            and segment.get("start") is not None and segment.get("end") is not None
+            and math.isfinite(segment["start"]) and math.isfinite(segment["end"])
+            and segment["end"] > segment["start"] >= 0)
 
+
+def remove_transcript_echoes(mic_segments, system_segments, mic_path, system_path):
+    """Return both channels, or None if timed comparison is unavailable."""
     if not mic_segments or not system_segments or not mic_path or not system_path:
-        return mic_segments
+        return None
     try:
-        references = [s for s in system_segments if timed(s)]
+        references = [s for s in system_segments if _timed(s)]
         with wave.open(str(mic_path), "rb") as mic, wave.open(str(system_path), "rb") as call:
             if any(w.getparams()[:3] != (1, 2, 16000) for w in (mic, call)):
-                return mic_segments
-            kept = [s for s in mic_segments if not timed(s)
-                    or not _is_duplicate(mic, call, s, references)]
+                return None
+            kept_mic = [s for s in mic_segments if not _timed(s)
+                        or not _is_duplicate(mic, call, s, references)]
+            # Never discard the only remaining copy of a line.
+            originals = [s for s in kept_mic if _timed(s)]
+            kept_call = [s for s in system_segments if not _timed(s)
+                         or not _is_duplicate(call, mic, s, originals)]
     except (OSError, EOFError, wave.Error, ValueError, TypeError):
         logger.warning("Skipping acoustic echo check for unavailable audio or timing")
-        return mic_segments
-    logger.info("Acoustic echo check removed %d/%d mic segments", len(mic_segments) - len(kept), len(mic_segments))
-    return kept
+        return None
+    logger.info("Acoustic echo check removed %d mic and %d call segments",
+                len(mic_segments) - len(kept_mic), len(system_segments) - len(kept_call))
+    return kept_mic, kept_call
 
 
-def remove_turn_echoes(tagged, mic_path, system_path):
-    """After diarization, parts of a mixed ASR sentence can be checked separately.
-
-    Turns only carry a start. Compare the onset with the call and require the
-    words to already occur nearby. Never infer that a whole cluster is an echo.
-    """
-    if not mic_path or not system_path:
+def _filter_turns(tagged, target, candidate, source, turn_ranges):
+    if not turn_ranges:
         return tagged
     references = [(start, _words(text)) for start, _, text, channel, _, timed in tagged
-                  if channel == "system" and timed]
+                  if channel != target and timed]
     if not references:
         return tagged
     kept = []
+    for turn in tagged:
+        start, _, text, channel, sid, timed = turn
+        ranges = turn_ranges.get((start, sid, text))
+        if channel != target or not timed or not ranges:
+            kept.append(turn)
+            continue
+        words = _words(text)
+        nearby = [token for time, tokens in references
+                  if abs(time - start) <= 1.5 for token in tokens]
+        if not words or not nearby or _support(words, nearby) < 1.0:
+            kept.append(turn)
+            continue
+        if not all(0 <= left < right and 0.18 <= right - left <= 60
+                   and _matches_windows(candidate, source, left, right, _MIN_CORRELATION)
+                   for left, right in ranges):
+            kept.append(turn)
+    return kept
+
+
+def remove_turn_echoes(tagged, mic_path, system_path, mic_ranges, call_ranges):
+    """Recheck diarized fragments only with full bounds of the assigned speech."""
+    if not mic_ranges and not call_ranges:
+        return tagged
     try:
         with wave.open(str(mic_path), "rb") as mic, wave.open(str(system_path), "rb") as call:
             if any(w.getparams()[:3] != (1, 2, 16000) for w in (mic, call)):
                 return tagged
-            for turn in tagged:
-                start, _, text, channel, _, timed = turn
-                if channel != "mic" or not timed or not math.isfinite(start) or start < 0:
-                    kept.append(turn)
-                    continue
-                words = _words(text)
-                nearby = [token for time, tokens in references
-                          if abs(time - start) <= 1.5 for token in tokens]
-                if not words or not nearby or _support(words, nearby) < 1.0:
-                    kept.append(turn)
-                    continue
-                end = min(start + min(2, 0.32 * len(words)), mic.getnframes() / 16000)
-                if end - start < 0.18 or not _matches_windows(mic, call, start, end, _MIN_CORRELATION):
-                    kept.append(turn)
+            kept = _filter_turns(tagged, "mic", mic, call, mic_ranges)
+            return _filter_turns(kept, "system", call, mic, call_ranges)
     except (OSError, EOFError, wave.Error, ValueError, TypeError):
         return tagged
-    return kept
