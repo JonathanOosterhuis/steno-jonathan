@@ -4137,26 +4137,29 @@ class WhisperTranscriber:
                     "error": empty_error or "transcription returned empty",
                 }
 
-            # Speaker-bleed correction runs in two passes:
-            #
-            # 1. Per-segment: drop the bleed-echo side of each Jaccard-
-            #    matched (mic, system) pair. Decides which side is the
-            #    echo by comparing per-segment RMS on the split channel
-            #    WAVs — the channel with higher RMS holds the direct
-            #    signal. Without that RMS step we'd always drop system,
-            #    which is wrong in the headphone-less case where the
-            #    mic is the one picking up the echo of Others' speech.
-            # 2. Whole-transcript: if what's LEFT of the system channel
-            #    still overlaps mic >= BLEED_JACCARD_THRESHOLD, the
-            #    remaining content is also bleed — collapse to mic-only.
-            #    The first pass usually handles things and this is a
-            #    backstop for catastrophic bleed.
+            # Compare before labelling or text-based deduplication: mic echoes
+            # can receive any speaker label and the quieter ASR can mishear
+            # them. Keep the clean system version for both notes and export.
+            acoustic_match = False
             if mic_segments and system_segments:
+                from src.speaker_echo import remove_transcript_echoes
+
+                cleaned = remove_transcript_echoes(
+                    mic_segments, system_segments, mic_path, system_path,
+                )
+
+                acoustic_match = len(cleaned) < len(mic_segments)
+                mic_segments = cleaned
+
+            # Fall back to the legacy text/RMS heuristics only if we found
+            # no acoustic match. Otherwise the remaining local replies can
+            # cause the text-only pass to erase the clean call they repeat.
+            if not acoustic_match and mic_segments and system_segments:
                 mic_segments, system_segments = _drop_per_segment_bleed(
                     mic_segments, system_segments,
                     mic_path=mic_path, system_path=system_path,
                 )
-            if mic_segments and system_segments:
+            if not acoustic_match and mic_segments and system_segments:
                 mic_text = ' '.join(s.get('text', '') for s in mic_segments)
                 sys_text = ' '.join(s.get('text', '') for s in system_segments)
                 similarity = _token_jaccard(mic_text, sys_text)
@@ -4196,6 +4199,10 @@ class WhisperTranscriber:
                 )
             )
             tagged.sort(key=lambda t: t[0])
+            if mic_segments and system_segments:
+                from src.speaker_echo import remove_turn_echoes
+
+                tagged = remove_turn_echoes(tagged, mic_path, system_path)
             # Both label helpers preserve turn order and operate on five fields.
             # Keep the cloud-ASR timing flag paired with its original turn.
             label_turns = [item[:5] for item in tagged]
@@ -4209,22 +4216,23 @@ class WhisperTranscriber:
                 for resolved, original in zip(resolved_labels, tagged)
             ]
 
-            echo_candidates = []
-            system_references = []
-            for index, item in enumerate(tagged):
-                start, label, text, channel, raw_sid, timed = item
-                end = next((other[0] for other in tagged[index + 1:]
-                            if other[3] == channel and other[0] > start), duration)
-                segment = {"start": start, "end": end, "text": text, "tag_index": index}
-                if channel == "system":
-                    system_references.append(segment)
-                elif label == "You":
-                    echo_candidates.append(segment)
-            retained = _drop_multi_segment_bleed(
-                echo_candidates, system_references, mic_path, system_path)
-            removed_indices = {s["tag_index"] for s in echo_candidates} - {
-                s["tag_index"] for s in retained}
-            tagged = [t for i, t in enumerate(tagged) if i not in removed_indices]
+            if not acoustic_match:
+                echo_candidates = []
+                system_references = []
+                for index, item in enumerate(tagged):
+                    start, label, text, channel, raw_sid, timed = item
+                    end = next((other[0] for other in tagged[index + 1:]
+                                if other[3] == channel and other[0] > start), duration)
+                    segment = {"start": start, "end": end, "text": text, "tag_index": index}
+                    if channel == "system":
+                        system_references.append(segment)
+                    elif label == "You":
+                        echo_candidates.append(segment)
+                retained = _drop_multi_segment_bleed(
+                    echo_candidates, system_references, mic_path, system_path)
+                removed_indices = {s["tag_index"] for s in echo_candidates} - {
+                    s["tag_index"] for s in retained}
+                tagged = [t for i, t in enumerate(tagged) if i not in removed_indices]
 
             # Same {"mic"|"system": {"recording_type", "clusters"}} shape
             # write_speakers_sidecar expects -- lets the caller

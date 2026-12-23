@@ -462,13 +462,12 @@ function install({ ipcMain }) {
               sample_text: null,
               samples: [],
               contains_multiple_speakers: false,
-              is_likely_artifact: false,
+              is_likely_artifact: true,
               confirmed_by_user: null,
             },
-            // Real-library shape (short scattered turns) -- hidden by
-            // default behind the panel's "Show N filtered rows" toggle.
+            // A second acoustically matched echo, with candidates but no suggestion.
             SPEAKER_4: {
-              status: 'possible', suggested_person_id: 'p-beta', suggested_name: 'Person Beta',
+              status: 'none', suggested_person_id: null, suggested_name: null,
               merged_from: [],
               candidates: [{ person_id: 'p-beta', display_name: 'Person Beta', distance: 0.35, hard_negative_conflict: false, negative_distance: null }],
               reasons: [],

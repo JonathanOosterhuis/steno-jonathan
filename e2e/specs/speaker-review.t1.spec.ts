@@ -352,7 +352,7 @@ test('People settings deletion unwinds a confirmed meeting row', async ({
   await expect(confirmDialog).toHaveCount(0);
 
   await openDetail(page);
-  await page.getByTestId('speaker-toggle-filtered').click();
+  // Losing the last candidate must not hide a local speaker.
   const revertedRow = page.getByTestId('speaker-row-mic:SPEAKER_0');
   await expect(revertedRow).toBeVisible();
   await expect(revertedRow).toContainText('Unidentified speaker');
